@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Performer packets no longer show a negative zero count on the first page.
+- "Try" symmetry pairs a performer with the next closest partner when the closest is taken.
+- Performers can travel past a duplicate point in the middle of a path.
+- Mirroring pairs reports a constraint conflict instead of success when the rule is rejected.
+- Path rotation no longer reuses the ID of a deleted subset.
+
 ## 0.1.0
 
 Initial preview release.

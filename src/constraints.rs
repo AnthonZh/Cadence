@@ -76,7 +76,8 @@ impl SketchRule {
 }
 
 impl DrillApp {
-    fn add_sketch_rule(&mut self, rule: SketchRule) {
+    /// Adds a rule and returns whether it was free of conflicts.
+    fn add_sketch_rule(&mut self, rule: SketchRule) -> bool {
         let has_conflict = self
             .current_set()
             .constraints
@@ -87,11 +88,12 @@ impl DrillApp {
             self.status =
                 "Constraint conflict: remove the existing rule before assigning another driver"
                     .into();
-            return;
+            return false;
         }
         self.snapshot();
         self.push_sketch_rule(rule);
         self.enforce_sketch_constraints();
+        true
     }
 
     fn push_sketch_rule(&mut self, rule: SketchRule) {
@@ -253,11 +255,13 @@ impl DrillApp {
             return;
         }
         let ids: Vec<u32> = self.selected.iter().copied().collect();
-        self.add_sketch_rule(SketchRule::Symmetry {
+        let added = self.add_sketch_rule(SketchRule::Symmetry {
             axis,
             pairs: ids.chunks_exact(2).map(|pair| (pair[0], pair[1])).collect(),
         });
-        self.status = "Mirrored pairs in performer ID order (first drives second)".into();
+        if added {
+            self.status = "Mirrored pairs in performer ID order (first drives second)".into();
+        }
     }
 
     pub(super) fn constraint_controls(&mut self, ui: &mut egui::Ui) {
@@ -401,5 +405,20 @@ mod tests {
         let loaded: Show = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(loaded.sets[0].constraints, app.show.sets[0].constraints);
         loaded.validate().unwrap();
+    }
+
+    #[test]
+    fn mirroring_reports_a_constraint_conflict() {
+        let mut app = DrillApp::default();
+        for x in [10.0, 20.0] {
+            let id = app.show.add_performer(Point::new(x, 10.0));
+            app.selected.insert(id);
+        }
+        app.add_symmetry_axis();
+        app.mirror_selected_pairs();
+        assert!(app.status.starts_with("Mirrored pairs"));
+        app.mirror_selected_pairs();
+        assert!(app.status.starts_with("Constraint conflict"));
+        assert_eq!(app.current_set().constraints.len(), 1);
     }
 }

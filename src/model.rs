@@ -567,8 +567,8 @@ impl Show {
         self.sets
             .iter()
             .take(index)
-            .map(|set| set.counts_to_next as f32)
-            .sum()
+            .map(|set| set.counts_to_next)
+            .sum::<u32>() as f32
     }
 
     pub fn validate(&self) -> Result<(), String> {
@@ -813,5 +813,11 @@ mod tests {
         assert_eq!(guide.spot_count, 8);
         assert!(guide.fill_guide);
         assert!(!guide.reverse_spots);
+    }
+
+    #[test]
+    fn first_set_starts_at_positive_zero() {
+        let start = Show::default().set_start(0);
+        assert_eq!(format!("{start:.2}"), "0.00");
     }
 }

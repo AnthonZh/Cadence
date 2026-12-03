@@ -189,10 +189,10 @@ fn pair_close_matches(
     let mut used_right = BTreeSet::new();
     let mut pairs = Vec::new();
     for (distance, left_index, right_index) in options {
-        if distance <= axis.threshold_steps
-            && used_left.insert(left_index)
-            && used_right.insert(right_index)
-        {
+        let is_available = !used_left.contains(&left_index) && !used_right.contains(&right_index);
+        if distance <= axis.threshold_steps && is_available {
+            used_left.insert(left_index);
+            used_right.insert(right_index);
             pairs.push((left_index, right_index));
         }
     }
@@ -330,5 +330,26 @@ mod tests {
         axis.threshold_steps = 1.1;
         let constraint = symmetry_constraint(&axis, &sources).unwrap();
         assert_eq!(constraint.pairs, vec![(1, 0)]);
+    }
+
+    #[test]
+    fn try_symmetry_uses_the_next_closest_partner() {
+        let axis = SymmetryAxis {
+            id: 1,
+            name: "Center".into(),
+            start: Point::new(10.0, 0.0),
+            end: Point::new(10.0, 20.0),
+            mode: SymmetryMode::Try,
+            threshold_steps: 4.0,
+        };
+        // The last two performers are both closest to the mirror image of the first.
+        let sources = [
+            Point::new(5.0, 10.0),
+            Point::new(5.0, 13.5),
+            Point::new(15.0, 10.0),
+            Point::new(15.0, 11.0),
+        ];
+        let constraint = symmetry_constraint(&axis, &sources).unwrap();
+        assert_eq!(constraint.pairs, [(2, 0), (3, 1)]);
     }
 }

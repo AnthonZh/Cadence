@@ -165,7 +165,7 @@ pub fn point_on_path(path: &[Point], distance: f32) -> Point {
     for segment in path.windows(2) {
         let length = segment[0].distance(segment[1]);
         if length <= f32::EPSILON {
-            return segment[0];
+            continue;
         }
         if remaining <= length {
             return segment[0].lerp(segment[1], (remaining / length).clamp(0.0, 1.0));
@@ -224,4 +224,16 @@ pub fn evenly_spaced_on_paths(
     (0..count)
         .map(|index| point_on_paths(paths, first + spacing * index as f32))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn travel_continues_past_a_duplicate_point() {
+        let corner = Point::new(4.0, 0.0);
+        let path = [Point::default(), corner, corner, Point::new(4.0, 4.0)];
+        assert_eq!(point_on_path(&path, 6.0), Point::new(4.0, 2.0));
+    }
 }
