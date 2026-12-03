@@ -199,11 +199,7 @@ impl Shortcut {
     }
 
     pub fn matches(&self, key: Key, modifiers: Modifiers) -> bool {
-        !self.key.is_empty()
-            && self.key == format!("{key:?}")
-            && self.command == modifiers.command
-            && self.shift == modifiers.shift
-            && self.alt == modifiers.alt
+        *self == Self::from_key(key, modifiers)
     }
 
     pub fn display(&self) -> String {
@@ -255,8 +251,7 @@ pub struct ShortcutConfig {
 impl Default for ShortcutConfig {
     fn default() -> Self {
         use Action::*;
-        let mut bindings = BTreeMap::new();
-        let defaults = [
+        let bindings = BTreeMap::from([
             (CopyComponents, Shortcut::command("C")),
             (PasteComponents, Shortcut::command("V")),
             (ComponentTools, Shortcut::command("T")),
@@ -300,21 +295,19 @@ impl Default for ShortcutConfig {
             (NudgeRightLarge, Shortcut::shift("ArrowRight")),
             (NudgeUpLarge, Shortcut::shift("ArrowUp")),
             (NudgeDownLarge, Shortcut::shift("ArrowDown")),
-        ];
-        bindings.extend(defaults);
+        ]);
         Self { bindings }
     }
 }
 
 impl ShortcutConfig {
+    /// Loads saved bindings. Actions missing from the file keep their defaults.
     pub fn load(path: &Path) -> Self {
         let mut merged = Self::default();
         if let Ok(text) = fs::read_to_string(path)
             && let Ok(saved) = serde_json::from_str::<Self>(&text)
         {
-            for (action, shortcut) in saved.bindings {
-                merged.bindings.insert(action, shortcut);
-            }
+            merged.bindings.extend(saved.bindings);
         }
         merged
     }

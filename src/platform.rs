@@ -5,6 +5,7 @@ use std::{
 };
 
 const APP_DIRECTORY: &str = "Cadence";
+const PREVIOUS_APP_DIRECTORY: &str = "Marching Drill";
 
 #[derive(Clone, Copy)]
 pub enum DialogKind {
@@ -14,18 +15,29 @@ pub enum DialogKind {
     ExportFolder,
 }
 
+/// Returns where a settings file belongs, bringing over one saved under the old app name.
 pub fn config_file(name: &str) -> PathBuf {
     let directory = config_directory();
     let path = directory.join(name);
     if !path.exists()
         && let Some(base) = directory.parent()
     {
-        let previous = base.join("Marching Drill").join(name);
+        let previous = base.join(PREVIOUS_APP_DIRECTORY).join(name);
         if previous.is_file() {
             let _ = fs::copy(previous, &path);
         }
     }
     path
+}
+
+/// Returns the saved file, or the copy that older versions kept in the working directory.
+pub fn existing_config_file(name: &str) -> PathBuf {
+    let path = config_file(name);
+    if path.exists() {
+        path
+    } else {
+        PathBuf::from(name)
+    }
 }
 
 fn config_directory() -> PathBuf {
@@ -53,6 +65,7 @@ fn config_directory() -> PathBuf {
     directory
 }
 
+/// Opens the system file dialog. Returns nothing when the user cancels.
 pub fn choose(kind: DialogKind, start: &Path) -> Option<PathBuf> {
     #[cfg(target_os = "windows")]
     return choose_windows(kind, start);
@@ -89,40 +102,35 @@ fn choose_linux(kind: DialogKind, start: &Path) -> Option<PathBuf> {
         ),
         DialogKind::ExportFolder => ("--getexistingdirectory", ""),
     };
-    let selected = Command::new("kdialog")
+    Command::new("kdialog")
         .arg(kdialog_action)
         .arg(start)
         .args((!filter.is_empty()).then_some(filter))
         .output()
         .ok()
-        .and_then(output_path);
-    selected.or_else(|| {
-        let mut command = Command::new("zenity");
-        command.arg("--file-selection");
-        match kind {
-            DialogKind::SaveProject => {
-                command.arg("--save").arg("--confirm-overwrite");
-            }
-            DialogKind::ExportFolder => {
-                command.arg("--directory");
-            }
-            _ => {}
-        }
-        command.arg(format!("--filename={}", start.display()));
-        match kind {
-            DialogKind::OpenProject => {
-                command.arg("--file-filter=Cadence | *.mdrill *.drill.json *.json");
-            }
-            DialogKind::SaveProject => {
-                command.arg("--file-filter=Cadence | *.mdrill");
-            }
-            DialogKind::OpenMusic => {
-                command.arg("--file-filter=Music | *.mp3 *.wav *.ogg *.flac *.m4a *.aac");
-            }
-            DialogKind::ExportFolder => {}
-        }
-        command.output().ok().and_then(output_path)
-    })
+        .and_then(output_path)
+        .or_else(|| choose_zenity(kind, start))
+}
+
+#[allow(dead_code)]
+fn choose_zenity(kind: DialogKind, start: &Path) -> Option<PathBuf> {
+    let options: &[&str] = match kind {
+        DialogKind::OpenProject => &["--file-filter=Cadence | *.mdrill *.drill.json *.json"],
+        DialogKind::SaveProject => &[
+            "--save",
+            "--confirm-overwrite",
+            "--file-filter=Cadence | *.mdrill",
+        ],
+        DialogKind::OpenMusic => &["--file-filter=Music | *.mp3 *.wav *.ogg *.flac *.m4a *.aac"],
+        DialogKind::ExportFolder => &["--directory"],
+    };
+    Command::new("zenity")
+        .arg("--file-selection")
+        .arg(format!("--filename={}", start.display()))
+        .args(options)
+        .output()
+        .ok()
+        .and_then(output_path)
 }
 
 #[allow(dead_code)]

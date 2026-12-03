@@ -1,267 +1,255 @@
-use crate::field;
-use crate::model::Show;
+use crate::{
+    field,
+    model::{Point, Show},
+};
 use ab_glyph::{Font, FontArc, PxScale, ScaleFont, point};
-use std::path::Path;
-use tiny_skia::{Color, Paint, PathBuilder, Pixmap, Rect, Transform};
+use std::{fs, path::Path};
+use tiny_skia::{Color, FillRule, Paint, PathBuilder, Pixmap, Rect, Stroke, Transform};
 
-const FIELD_W: f32 = field::LENGTH_STEPS;
-const FIELD_H: f32 = field::WIDTH_STEPS;
+const IMAGE_WIDTH: u32 = 1600;
+const IMAGE_HEIGHT: u32 = 1050;
+const SIDE_MARGINS: f32 = 128.0;
+const TOP_AND_BOTTOM_MARGINS: f32 = 220.0;
+const FIELD_TOP: f32 = 130.0;
+const YARD_LINE_STEPS: f32 = 8.0;
+const HASH_INTERVAL_STEPS: f32 = 4.0;
 const CONSTRUCTION_DASH: f32 = 10.0;
 const CONSTRUCTION_GAP: f32 = 6.0;
 
-fn fill_rect(image: &mut Pixmap, x: f32, y: f32, w: f32, h: f32, color: Color) {
-    if let Some(rect) = Rect::from_xywh(x, y, w, h) {
-        let mut paint = Paint::default();
-        paint.set_color(color);
-        image.fill_rect(rect, &paint, Transform::identity(), None);
-    }
+const PAPER: Rgb = [245, 247, 242];
+const FIELD: Rgb = [236, 244, 235];
+const FIELD_BORDER: Rgb = [29, 66, 44];
+const YARD_LINE: Rgb = [92, 135, 105];
+const YARD_NUMBER: Rgb = [31, 63, 47];
+const HASH: Rgb = [100, 144, 114];
+const SYMMETRY_AXIS: Rgb = [102, 102, 102];
+const DOT: Rgb = [15, 45, 33];
+const DOT_LABEL: Rgb = [17, 43, 35];
+const TITLE: Rgb = [21, 41, 34];
+const FOOTER: Rgb = [54, 75, 65];
+
+/// The first font found is used. A chart without any of them has no text.
+const FONT_PATHS: [&str; 6] = [
+    "C:/Windows/Fonts/arial.ttf",
+    "/System/Library/Fonts/Supplemental/Arial.ttf",
+    "/Library/Fonts/Arial.ttf",
+    "/usr/share/fonts/TTF/OpenSans-Regular.ttf",
+    "/usr/share/fonts/liberation/LiberationSans-Regular.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+];
+
+type Rgb = [u8; 3];
+type Pixel = (f32, f32);
+
+fn paint(color: Rgb) -> Paint<'static> {
+    let mut paint = Paint::default();
+    paint.set_color(opaque(color));
+    paint
 }
 
-fn line(image: &mut Pixmap, a: (f32, f32), b: (f32, f32), width: f32, color: Color) {
-    let mut path = PathBuilder::new();
-    path.move_to(a.0, a.1);
-    path.line_to(b.0, b.1);
-    if let Some(path) = path.finish() {
-        let mut paint = Paint::default();
-        paint.set_color(color);
-        image.stroke_path(
-            &path,
-            &paint,
-            &tiny_skia::Stroke {
-                width,
-                ..Default::default()
-            },
-            Transform::identity(),
-            None,
-        );
-    }
+fn opaque([red, green, blue]: Rgb) -> Color {
+    Color::from_rgba8(red, green, blue, 255)
 }
 
-fn dashed_line(image: &mut Pixmap, a: (f32, f32), b: (f32, f32), width: f32, color: Color) {
-    let dx = b.0 - a.0;
-    let dy = b.1 - a.1;
-    let length = (dx * dx + dy * dy).sqrt();
-    if length <= f32::EPSILON {
-        return;
-    }
-    let direction = (dx / length, dy / length);
-    let mut distance = 0.0;
-    while distance < length {
-        let end = (distance + CONSTRUCTION_DASH).min(length);
-        line(
+fn load_font() -> Option<FontArc> {
+    FONT_PATHS
+        .iter()
+        .filter_map(|path| fs::read(path).ok())
+        .find_map(|bytes| FontArc::try_from_vec(bytes).ok())
+}
+
+struct Chart {
+    image: Pixmap,
+    font: Option<FontArc>,
+    left: f32,
+    /// Pixels per step.
+    scale: f32,
+}
+
+impl Chart {
+    fn new() -> Option<Self> {
+        let mut image = Pixmap::new(IMAGE_WIDTH, IMAGE_HEIGHT)?;
+        image.fill(opaque(PAPER));
+        let width = IMAGE_WIDTH as f32;
+        let height = IMAGE_HEIGHT as f32;
+        let scale = ((width - SIDE_MARGINS) / field::LENGTH_STEPS)
+            .min((height - TOP_AND_BOTTOM_MARGINS) / field::WIDTH_STEPS);
+        Some(Self {
             image,
-            (a.0 + direction.0 * distance, a.1 + direction.1 * distance),
-            (a.0 + direction.0 * end, a.1 + direction.1 * end),
+            font: load_font(),
+            left: (width - field::LENGTH_STEPS * scale) / 2.0,
+            scale,
+        })
+    }
+
+    fn pixel(&self, point: Point) -> Pixel {
+        (
+            self.left + point.x * self.scale,
+            FIELD_TOP + point.y * self.scale,
+        )
+    }
+
+    fn line(&mut self, start: Pixel, end: Pixel, width: f32, color: Rgb) {
+        let mut path = PathBuilder::new();
+        path.move_to(start.0, start.1);
+        path.line_to(end.0, end.1);
+        let Some(path) = path.finish() else {
+            return;
+        };
+        let stroke = Stroke {
             width,
-            color,
-        );
-        distance += CONSTRUCTION_DASH + CONSTRUCTION_GAP;
+            ..Default::default()
+        };
+        self.image
+            .stroke_path(&path, &paint(color), &stroke, Transform::identity(), None);
     }
-}
 
-fn circle(image: &mut Pixmap, x: f32, y: f32, radius: f32, color: Color) {
-    let mut path = PathBuilder::new();
-    path.push_circle(x, y, radius);
-    if let Some(path) = path.finish() {
-        let mut paint = Paint::default();
-        paint.set_color(color);
-        image.fill_path(
-            &path,
-            &paint,
-            tiny_skia::FillRule::Winding,
-            Transform::identity(),
-            None,
-        );
-    }
-}
-
-fn label(
-    image: &mut Pixmap,
-    font: &FontArc,
-    text: &str,
-    x: f32,
-    y: f32,
-    size: f32,
-    color: [u8; 3],
-) {
-    let scaled = font.as_scaled(PxScale::from(size));
-    let mut cursor = x;
-    for character in text.chars() {
-        let id = scaled.glyph_id(character);
-        if let Some(glyph) = font.outline_glyph(id.with_scale_and_position(size, point(cursor, y)))
-        {
-            let bounds = glyph.px_bounds();
-            glyph.draw(|gx, gy, coverage| {
-                let px = bounds.min.x as i32 + gx as i32;
-                let py = bounds.min.y as i32 + gy as i32;
-                if px < 0 || py < 0 || px >= image.width() as i32 || py >= image.height() as i32 {
-                    return;
-                }
-                let offset = ((py as u32 * image.width() + px as u32) * 4) as usize;
-                let data = image.data_mut();
-                for channel in 0..3 {
-                    data[offset + channel] = ((data[offset + channel] as f32) * (1.0 - coverage)
-                        + (color[channel] as f32) * coverage)
-                        as u8;
-                }
-                data[offset + 3] = 255;
-            });
+    fn dashed_line(&mut self, start: Pixel, end: Pixel, width: f32, color: Rgb) {
+        let dx = end.0 - start.0;
+        let dy = end.1 - start.1;
+        let length = (dx * dx + dy * dy).sqrt();
+        if length <= f32::EPSILON {
+            return;
         }
-        cursor += scaled.h_advance(id);
+        let direction = (dx / length, dy / length);
+        let along = |distance: f32| {
+            (
+                start.0 + direction.0 * distance,
+                start.1 + direction.1 * distance,
+            )
+        };
+        let mut distance = 0.0;
+        while distance < length {
+            let dash_end = (distance + CONSTRUCTION_DASH).min(length);
+            self.line(along(distance), along(dash_end), width, color);
+            distance += CONSTRUCTION_DASH + CONSTRUCTION_GAP;
+        }
     }
-}
 
-pub fn export(show: &Show, set_index: usize, path: &Path) -> Result<(), String> {
-    let set = show.sets.get(set_index).ok_or("Set does not exist")?;
-    let mut image = Pixmap::new(1600, 1050).ok_or("Could not allocate chart")?;
-    image.fill(Color::from_rgba8(245, 247, 242, 255));
-    let font = [
-        "C:/Windows/Fonts/arial.ttf",
-        "/System/Library/Fonts/Supplemental/Arial.ttf",
-        "/Library/Fonts/Arial.ttf",
-        "/usr/share/fonts/TTF/OpenSans-Regular.ttf",
-        "/usr/share/fonts/liberation/LiberationSans-Regular.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-    ]
-    .iter()
-    .find_map(|path| {
-        std::fs::read(path)
-            .ok()
-            .and_then(|bytes| FontArc::try_from_vec(bytes).ok())
-    });
-
-    let scale = ((1600.0 - 128.0) / FIELD_W).min((1050.0 - 220.0) / FIELD_H);
-    let x0 = (1600.0 - FIELD_W * scale) / 2.0;
-    let y0 = 130.0;
-    let x1 = x0 + FIELD_W * scale;
-    let y1 = y0 + FIELD_H * scale;
-    fill_rect(
-        &mut image,
-        x0,
-        y0,
-        x1 - x0,
-        y1 - y0,
-        Color::from_rgba8(236, 244, 235, 255),
-    );
-    for yard in 0..=20 {
-        let x = x0 + yard as f32 * 8.0 * scale;
-        line(
-            &mut image,
-            (x, y0),
-            (x, y1),
-            if yard % 2 == 0 { 2.0 } else { 1.0 },
-            Color::from_rgba8(92, 135, 105, 255),
-        );
-        if yard > 0
-            && yard < 20
-            && let Some(font) = &font
-        {
-            let number = if yard <= 10 {
-                yard * 5
-            } else {
-                (20 - yard) * 5
-            };
-            label(
-                &mut image,
-                font,
-                &number.to_string(),
-                x - 12.0,
-                y0 + 55.0,
-                22.0,
-                [31, 63, 47],
-            );
-            label(
-                &mut image,
-                font,
-                &number.to_string(),
-                x - 12.0,
-                y1 - 38.0,
-                22.0,
-                [31, 63, 47],
+    fn circle(&mut self, center: Pixel, radius: f32, color: Rgb) {
+        let mut path = PathBuilder::new();
+        path.push_circle(center.0, center.1, radius);
+        if let Some(path) = path.finish() {
+            self.image.fill_path(
+                &path,
+                &paint(color),
+                FillRule::Winding,
+                Transform::identity(),
+                None,
             );
         }
     }
-    for hash in [
-        field::yards_to_steps(field::FRONT_HASH_YARDS),
-        field::yards_to_steps(field::BACK_HASH_YARDS),
-    ] {
-        let y = y0 + hash * scale;
-        for step in 0..=40 {
-            let x = x0 + step as f32 * 4.0 * scale;
-            line(
-                &mut image,
-                (x, y - 5.0),
-                (x, y + 5.0),
-                1.0,
-                Color::from_rgba8(100, 144, 114, 255),
-            );
+
+    /// Draws text with its baseline starting at the given pixel.
+    fn text(&mut self, text: &str, start: Pixel, size: f32, color: Rgb) {
+        let Some(font) = &self.font else {
+            return;
+        };
+        let image = &mut self.image;
+        let scaled = font.as_scaled(PxScale::from(size));
+        let mut cursor = start.0;
+        for character in text.chars() {
+            let id = scaled.glyph_id(character);
+            let glyph = id.with_scale_and_position(size, point(cursor, start.1));
+            if let Some(glyph) = font.outline_glyph(glyph) {
+                let bounds = glyph.px_bounds();
+                glyph.draw(|x, y, coverage| {
+                    let x = bounds.min.x as i32 + x as i32;
+                    let y = bounds.min.y as i32 + y as i32;
+                    blend_pixel(image, x, y, color, coverage);
+                });
+            }
+            cursor += scaled.h_advance(id);
         }
     }
-    for (a, b) in [
-        ((x0, y0), (x1, y0)),
-        ((x0, y1), (x1, y1)),
-        ((x0, y0), (x0, y1)),
-        ((x1, y0), (x1, y1)),
-    ] {
-        line(&mut image, a, b, 2.0, Color::from_rgba8(29, 66, 44, 255));
-    }
-    for axis in &set.symmetry_axes {
-        dashed_line(
-            &mut image,
-            (x0 + axis.start.x * scale, y0 + axis.start.y * scale),
-            (x0 + axis.end.x * scale, y0 + axis.end.y * scale),
-            1.5,
-            Color::from_rgba8(102, 102, 102, 255),
-        );
-    }
-    for performer in &show.performers {
-        if let Some(at) = set.positions.get(&performer.id) {
-            let x = x0 + at.x * scale;
-            let y = y0 + at.y * scale;
-            circle(&mut image, x, y, 7.0, Color::from_rgba8(15, 45, 33, 255));
-            if let Some(font) = &font {
-                label(
-                    &mut image,
-                    font,
-                    &performer.label,
-                    x + 11.0,
-                    y - 10.0,
-                    20.0,
-                    [17, 43, 35],
-                );
+
+    fn draw_field(&mut self) {
+        let (left, top) = self.pixel(Point::default());
+        let (right, bottom) = self.pixel(Point::new(field::LENGTH_STEPS, field::WIDTH_STEPS));
+        if let Some(rect) = Rect::from_xywh(left, top, right - left, bottom - top) {
+            self.image
+                .fill_rect(rect, &paint(FIELD), Transform::identity(), None);
+        }
+
+        for line in 0..=field::YARD_LINE_COUNT {
+            let x = left + line as f32 * YARD_LINE_STEPS * self.scale;
+            let width = if line % 2 == 0 { 2.0 } else { 1.0 };
+            self.line((x, top), (x, bottom), width, YARD_LINE);
+            if let Some(number) = field::yard_line_number(line) {
+                let number = number.to_string();
+                self.text(&number, (x - 12.0, top + 55.0), 22.0, YARD_NUMBER);
+                self.text(&number, (x - 12.0, bottom - 38.0), 22.0, YARD_NUMBER);
             }
         }
+
+        let hash_count = (field::LENGTH_STEPS / HASH_INTERVAL_STEPS) as usize;
+        for hash_yards in [field::FRONT_HASH_YARDS, field::BACK_HASH_YARDS] {
+            let y = top + field::yards_to_steps(hash_yards) * self.scale;
+            for index in 0..=hash_count {
+                let x = left + index as f32 * HASH_INTERVAL_STEPS * self.scale;
+                self.line((x, y - 5.0), (x, y + 5.0), 1.0, HASH);
+            }
+        }
+
+        for (start, end) in [
+            ((left, top), (right, top)),
+            ((left, bottom), (right, bottom)),
+            ((left, top), (left, bottom)),
+            ((right, top), (right, bottom)),
+        ] {
+            self.line(start, end, 2.0, FIELD_BORDER);
+        }
     }
-    if let Some(font) = &font {
-        label(
-            &mut image,
-            font,
-            &format!("{}  /  {}", show.name, set.name),
-            x0,
-            82.0,
-            30.0,
-            [21, 41, 34],
-        );
-        label(
-            &mut image,
-            font,
-            &format!(
-                "Count {}  •  {} performers",
-                show.set_start(set_index) as u32,
-                show.performers.len()
-            ),
-            x0,
-            1010.0,
-            20.0,
-            [54, 75, 65],
-        );
+}
+
+fn blend_pixel(image: &mut Pixmap, x: i32, y: i32, color: Rgb, coverage: f32) {
+    if x < 0 || y < 0 || x >= image.width() as i32 || y >= image.height() as i32 {
+        return;
     }
-    image.save_png(path).map_err(|error| error.to_string())
+    let offset = ((y as u32 * image.width() + x as u32) * 4) as usize;
+    let pixel = &mut image.data_mut()[offset..offset + 4];
+    for (channel, value) in pixel.iter_mut().zip(color) {
+        *channel = (*channel as f32 * (1.0 - coverage) + value as f32 * coverage) as u8;
+    }
+    pixel[3] = 255;
+}
+
+/// Saves a PNG chart of one set.
+pub fn export(show: &Show, set_index: usize, path: &Path) -> Result<(), String> {
+    let set = show.sets.get(set_index).ok_or("Set does not exist")?;
+    let mut chart = Chart::new().ok_or("Could not allocate chart")?;
+    chart.draw_field();
+    for axis in &set.symmetry_axes {
+        let start = chart.pixel(axis.start);
+        let end = chart.pixel(axis.end);
+        chart.dashed_line(start, end, 1.5, SYMMETRY_AXIS);
+    }
+    for performer in &show.performers {
+        if let Some(position) = set.positions.get(&performer.id) {
+            let (x, y) = chart.pixel(*position);
+            chart.circle((x, y), 7.0, DOT);
+            chart.text(&performer.label, (x + 11.0, y - 10.0), 20.0, DOT_LABEL);
+        }
+    }
+
+    let title = format!("{}  /  {}", show.name, set.name);
+    let footer = format!(
+        "Count {}  •  {} performers",
+        show.set_start(set_index) as u32,
+        show.performers.len()
+    );
+    chart.text(&title, (chart.left, 82.0), 30.0, TITLE);
+    chart.text(&footer, (chart.left, 1010.0), 20.0, FOOTER);
+    chart
+        .image
+        .save_png(path)
+        .map_err(|error| error.to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn exports_png() {
         let path = std::env::temp_dir().join(format!("marching-chart-{}.png", std::process::id()));
