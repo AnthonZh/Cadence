@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import plistlib
 import tarfile
@@ -81,7 +82,8 @@ class PackageTests(unittest.TestCase):
         self.assertIn("LICENSE", files)
         self.assertIn("docs/USER_GUIDE.md", files)
         self.assertIn(b"Embedded font license", files["THIRD_PARTY_LICENSES.txt"])
-        if "windows" not in target:
+        # Windows hosts cannot store Unix executable bits; releases are packaged natively.
+        if os.name != "nt" and "windows" not in target:
             self.assertTrue(modes[executable] & 0o111)
         if "apple" in target:
             plist = plistlib.loads(files["Cadence.app/Contents/Info.plist"])

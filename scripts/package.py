@@ -158,7 +158,8 @@ def package(target, binary, output):
 
     digest = hashlib.sha256(archive.read_bytes()).hexdigest()
     checksum_path = archive.with_name(archive.name + ".sha256")
-    checksum_path.write_text(f"{digest}  {archive.name}\n", encoding="utf-8")
+    # The Linux release job verifies this file, so Windows must not write CRLF.
+    checksum_path.write_text(f"{digest}  {archive.name}\n", encoding="utf-8", newline="\n")
     return archive
 
 
